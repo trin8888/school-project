@@ -1906,8 +1906,14 @@
         if (window.lucide) lucide.createIcons();
       } catch (err) {
         console.error('Submission error:', err);
-        const detail = err?.message || err?.details || '';
-        showToast(detail ? `${t.toastError} (${detail})` : t.toastError, 'error');
+        const parts = [
+          err?.message,
+          err?.details,
+          err?.hint,
+          err?.code ? `(code: ${err.code})` : ''
+        ].filter(Boolean);
+        const detail = parts.join(' — ');
+        showToast(detail ? `${t.toastError}: ${detail}` : t.toastError, 'error');
       } finally {
         submitBtn.disabled = false;
         btnText.textContent = t.btnSubmit;
