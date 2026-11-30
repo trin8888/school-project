@@ -723,7 +723,7 @@
         lastName: row.last_name ?? row.lastName ?? '',
         stream: row.stream ?? 'other',
         gradYear: String(row.grad_year ?? row.gradYear ?? ''),
-        postBacCategory: row.post_bac ?? row.postBacCategory ?? 'uni',
+        postBacCategory: row.path ?? row.post_bac ?? row.postBacCategory ?? 'uni',
         institution: row.institution ?? '',
         needsHelp: Boolean(row.needs_help ?? row.needsHelp),
         helpCategory: row.help_category ?? row.helpCategory ?? '',
@@ -738,7 +738,7 @@
       return {
         id: String(row.id),
         fullName: row.full_name ?? row.fullName ?? '',
-        department: row.department ?? '',
+        department: row.subject ?? row.department ?? '',
         username: row.username ?? '',
         password: row.password ?? '',
         role: row.role === 'admin' ? 'admin' : 'teacher'
@@ -1252,11 +1252,9 @@
             .order('created_at', { ascending: true });
 
           if (error) throw error;
-          if (Array.isArray(data) && data.length > 0) {
-            staffAccountsCache = data.map(normalizeStaffRow);
-            saveLocalStaffAccounts(staffAccountsCache);
-            return staffAccountsCache;
-          }
+          staffAccountsCache = (Array.isArray(data) ? data : []).map(normalizeStaffRow);
+          saveLocalStaffAccounts(staffAccountsCache);
+          return staffAccountsCache;
         } catch (err) {
           console.warn('Supabase staff_accounts query fallback to local:', err);
         }
@@ -1397,30 +1395,40 @@
       const t = translations[currentLang];
       const usernameInput = document.getElementById('login-username').value.trim().toLowerCase();
       const passwordInput = document.getElementById('login-password').value;
+      const errBox = document.getElementById('login-error-box');
 
       let matched = null;
+      let supabaseErrorMessage = '';
 
       if (sb) {
         try {
           const { error: anonErr } = await sb.auth.signInAnonymously();
-          if (anonErr) console.warn('Anonymous auth note:', anonErr.message);
+          if (anonErr) {
+            supabaseErrorMessage = anonErr.message;
+            console.warn('Anonymous auth note:', anonErr.message);
+          }
 
           const { data, error } = await sb
             .from('staff_accounts')
             .select('*')
-            .ilike('username', usernameInput)
+            .eq('username', usernameInput)
             .eq('password', passwordInput)
             .limit(1);
 
-          if (!error && Array.isArray(data) && data.length > 0) {
+          if (error) {
+            supabaseErrorMessage = error.message;
+            console.warn('Supabase staff_accounts login error:', error.message);
+          } else if (Array.isArray(data) && data.length > 0) {
             matched = normalizeStaffRow(data[0]);
           }
         } catch (err) {
-          console.warn('Supabase login fallback to local accounts:', err);
+          supabaseErrorMessage = err?.message || String(err);
+          console.warn('Supabase login exception:', err);
         }
       }
 
-      if (!matched) {
+      // Only fall back to local defaultAccounts if Supabase client is unavailable or had a connection/auth error
+      if (!matched && (!sb || supabaseErrorMessage)) {
         const localAccounts = getLocalStaffAccounts().map(normalizeStaffRow);
         matched = localAccounts.find(
           acc => acc.username.toLowerCase() === usernameInput && acc.password === passwordInput
@@ -1428,13 +1436,14 @@
       }
 
       if (!matched) {
-        const errBox = document.getElementById('login-error-box');
-        document.getElementById('login-error-text').textContent = t.loginErrorText;
+        document.getElementById('login-error-text').textContent = supabaseErrorMessage
+          ? `${t.loginErrorText} (${supabaseErrorMessage})`
+          : t.loginErrorText;
         errBox.classList.remove('hidden');
         return;
       }
 
-      document.getElementById('login-error-box').classList.add('hidden');
+      errBox.classList.add('hidden');
       document.getElementById('login-form').reset();
 
       currentStaffUser = {
@@ -1497,7 +1506,7 @@
             .from('staff_accounts')
             .insert([{
               full_name: fullName,
-              department,
+              subject: department,
               username,
               password,
               role: 'teacher'
@@ -1851,7 +1860,7 @@
         last_name: lastName,
         stream,
         grad_year: gradYear,
-        post_bac: postBacCategory,
+        path: postBacCategory,
         institution,
         needs_help: needsHelp,
         help_category: helpCategory,
@@ -1897,7 +1906,8 @@
         if (window.lucide) lucide.createIcons();
       } catch (err) {
         console.error('Submission error:', err);
-        showToast(t.toastError, 'error');
+        const detail = err?.message || err?.details || '';
+        showToast(detail ? `${t.toastError} (${detail})` : t.toastError, 'error');
       } finally {
         submitBtn.disabled = false;
         btnText.textContent = t.btnSubmit;
